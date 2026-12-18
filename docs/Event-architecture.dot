@@ -1,0 +1,37 @@
+digraph G {
+graph [bgcolor="white",pad=.25, fontname="Arial",fontsize=19,fontcolor="#103749",ranksep=.88,nodesep=.34,labelloc=t,splines=spline]
+node [shape=box,style="filled",fontname="Arial",fontsize=16,margin=".18,.12",fontcolor="#103749",fillcolor="#e7f3f3",color="#6c979f"]
+edge [fontname="Arial",fontsize=13,arrowsize=.8,penwidth=1.6,color="#296371",fontcolor="#164959"]
+label="TicketFlow     /     System architecture\nBlue lines show HTTP and database access. Orange dashes show Kafka messages.\n "
+client [label="React via Vite   5173   /   Postman and Java clients",fillcolor="#103749",fontcolor=white]
+{rank=same; C [label="Catalog   28081\nConcerts"]; B [label="Booking   28082\nSeat inventory and holds"]; P [label="Payment   28083\nSimulated charges"]; N [label="Notification   28084\nTicket records"]}
+client -> C [label="GET, POST /events"]
+client -> B [label="Seats and bookings"]
+client -> P [label="GET, POST /payments"]
+client -> N [label="GET /notifications"]
+K [shape=plain, label=<<TABLE CELLBORDER="0" BORDER="1" COLOR="#df7144" CELLSPACING="0" CELLPADDING="6" BGCOLOR="white"><TR><TD COLSPAN="3" BGCOLOR="#FFE9DA"><B>Kafka   29092   /   ticketflow.events</B></TD></TR><TR><TD><B>Producer</B></TD><TD><B>Event</B></TD><TD><B>Consumer</B></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Catalog</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#AC411F">ConcertCreated</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Booking</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Booking</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#AC411F">BookingCreated</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Payment</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Payment</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#AC411F">PaymentSucceeded</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Booking</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Payment</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#AC411F">PaymentFailed</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Booking</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Booking</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#AC411F">BookingConfirmed</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Notification</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Booking</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#AC411F">BookingCancelled</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Notification</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Booking</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#AC411F">BookingExpired</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Payment + Notification</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Booking</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#AC411F">RefundRequested</FONT></TD><TD ALIGN="LEFT" BGCOLOR="white"><FONT COLOR="#103749">Payment</FONT></TD></TR><TR><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Payment</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#AC411F">PaymentRefunded</FONT></TD><TD ALIGN="LEFT" BGCOLOR="#fff5ee"><FONT COLOR="#103749">Notification</FONT></TD></TR><TR><TD COLSPAN="3">Failed messages go to ticketflow.events.DLT</TD></TR></TABLE>>]
+D [label="PostgreSQL primary   25432\nFour schemas in ticketflow\nEach service owns its inbox and outbox",fillcolor="#103749",fontcolor=white]
+S [label="Read-only standby   25433\nCatalog queries",fillcolor="#ddf2ed"]
+R [label="Redis   26379\n10-second catalog cache"]
+UI [label="Kafka UI   28090",fillcolor="#f5f6f7"]
+A [label="pgAdmin   25050",fillcolor="#f5f6f7"]
+{rank=same; R;D}
+C -> R [dir=both,label="cache"]
+C -> S [label="read"]
+C -> D
+B -> D
+P -> D
+N -> D
+D -> S [label="async WAL streaming"]
+edge [color="#c55728",fontcolor="#a63c16",style=dashed]
+C -> K [label="publish"]
+B -> K [dir=both]
+P -> K [dir=both]
+
+N -> K [dir=back,label="consume"]
+edge [style=dotted,color="#63717a",fontcolor="#475563"]
+D -> A [dir=back]; S -> A [dir=back]; K -> UI [dir=back,label="inspect"]
+feed [label="React event feed\nVite + KafkaJS (read only)",fillcolor="#fff5ee"]
+K -> feed [style=dashed,color="#C55728"]
+{rank=same; K; S;}
+}

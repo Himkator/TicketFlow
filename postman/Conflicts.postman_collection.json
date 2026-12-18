@@ -1,0 +1,739 @@
+{
+  "info": {
+    "name": "TicketFlow - Conflicts and validation",
+    "description": "Run the whole collection in order using Postman Desktop. No environment required. Creates a new concert and persistent demo records on each run. The payment simulator never charges real money. Polling is bounded. For individual requests start with Create fresh concert.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "catalog",
+      "value": "http://127.0.0.1:28081",
+      "type": "string"
+    },
+    {
+      "key": "booking",
+      "value": "http://127.0.0.1:28082",
+      "type": "string"
+    },
+    {
+      "key": "payment",
+      "value": "http://127.0.0.1:28083",
+      "type": "string"
+    },
+    {
+      "key": "notification",
+      "value": "http://127.0.0.1:28084",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "List concerts",
+      "request": {
+        "method": "GET",
+        "url": "{{catalog}}/events",
+        "header": [],
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    pm.test(\"Catalog is an array\", () => pm.expect(Array.isArray(pm.response.json())).to.equal(true));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create fresh concert",
+      "request": {
+        "method": "POST",
+        "url": "{{catalog}}/events",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "Starts a new run with isolated inventory and fresh UUIDs. Creates persistent demo data.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Postman Sessions\",\n  \"venue\": \"Studio 7\",\n  \"startsAt\": \"{{startsAt}}\",\n  \"price\": 7500,\n  \"capacity\": 3\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"startsAt\", new Date(Date.now() + 86400000).toISOString());",
+              "pm.collectionVariables.set(\"bookingId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+              "pm.collectionVariables.set(\"anotherId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+              "pm.collectionVariables.set(\"unknownId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+              "pm.collectionVariables.unset(\"attempt\");"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    pm.collectionVariables.set(\"concertId\", pm.response.json().id);",
+              "    pm.test(\"Concert created\", () => pm.expect(pm.response.json().id > 0).to.equal(true));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wait for ConcertCreated",
+      "request": {
+        "method": "GET",
+        "url": "{{booking}}/events/{{concertId}}/seats",
+        "header": [],
+        "description": "The Collection Runner polls while Kafka consumers process events. When sending manually, repeat until the expected data appears."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    const ready = data.length === 3 && data.every(s => s.available && s.price === 7500);",
+              "    const attempt = Number(pm.collectionVariables.get(\"attempt\") || 0);",
+              "    if (!ready && attempt < 40) {",
+              "        pm.collectionVariables.set(\"attempt\", attempt + 1);",
+              "        pm.execution.setNextRequest(pm.info.requestName);",
+              "        setTimeout(() => {}, 750);",
+              "    } else {",
+              "        pm.collectionVariables.unset(\"attempt\");",
+              "        pm.test(\"Expected downstream state within 40 retries\", () => pm.expect(ready).to.equal(true));",
+              "        if (!ready) pm.execution.setNextRequest(null);",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reserve seat 1",
+      "request": {
+        "method": "POST",
+        "url": "{{booking}}/bookings",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{bookingId}}"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"concert\": {{concertId}},\n  \"seat\": 1,\n  \"customer\": \"Postman\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    pm.test(\"Correct pending hold\", () => pm.expect(pm.response.json().id === pm.collectionVariables.get(\"bookingId\") && pm.response.json().status === \"PENDING\" && pm.response.json().amount === 7500).to.equal(true));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Retry identical reservation",
+      "request": {
+        "method": "POST",
+        "url": "{{booking}}/bookings",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{bookingId}}"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"concert\": {{concertId}},\n  \"seat\": 1,\n  \"customer\": \"Postman\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    pm.test(\"Correct pending hold\", () => pm.expect(pm.response.json().id === pm.collectionVariables.get(\"bookingId\") && pm.response.json().status === \"PENDING\" && pm.response.json().amount === 7500).to.equal(true));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Different customer with same key",
+      "request": {
+        "method": "POST",
+        "url": "{{booking}}/bookings",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{bookingId}}"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"concert\": {{concertId}},\n  \"seat\": 1,\n  \"customer\": \"Different\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "if (pm.response.code !== 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Same seat with another key",
+      "request": {
+        "method": "POST",
+        "url": "{{booking}}/bookings",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{anotherId}}"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"concert\": {{concertId}},\n  \"seat\": 1,\n  \"customer\": \"Postman\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "if (pm.response.code !== 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Missing idempotency key",
+      "request": {
+        "method": "POST",
+        "url": "{{booking}}/bookings",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"concert\": {{concertId}},\n  \"seat\": 1,\n  \"customer\": \"Postman\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "if (pm.response.code !== 400) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invalid seat number",
+      "request": {
+        "method": "POST",
+        "url": "{{booking}}/bookings",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{anotherId}}"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"concert\": {{concertId}},\n  \"seat\": 0,\n  \"customer\": \"Postman\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "if (pm.response.code !== 400) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Empty customer",
+      "request": {
+        "method": "POST",
+        "url": "{{booking}}/bookings",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{anotherId}}"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"concert\": {{concertId}},\n  \"seat\": 1,\n  \"customer\": \" \"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "if (pm.response.code !== 400) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Unknown booking",
+      "request": {
+        "method": "GET",
+        "url": "{{booking}}/bookings/{{unknownId}}",
+        "header": [],
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+              "if (pm.response.code !== 404) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invalid capacity",
+      "request": {
+        "method": "POST",
+        "url": "{{catalog}}/events",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Postman Sessions\",\n  \"venue\": \"Studio 7\",\n  \"startsAt\": \"{{startsAt}}\",\n  \"price\": 7500,\n  \"capacity\": 0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "if (pm.response.code !== 400) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Unknown payment",
+      "request": {
+        "method": "POST",
+        "url": "{{payment}}/payments/{{unknownId}}?success=true",
+        "header": [],
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "if (pm.response.code !== 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wait for payment 1",
+      "request": {
+        "method": "GET",
+        "url": "{{payment}}/payments/{{bookingId}}",
+        "header": [],
+        "description": "The Collection Runner polls while Kafka consumers process events. When sending manually, repeat until the expected data appears."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    const ready = data.length === 1 && data[0].status === \"PENDING\" && data[0].amount === 7500;",
+              "    const attempt = Number(pm.collectionVariables.get(\"attempt\") || 0);",
+              "    if (!ready && attempt < 40) {",
+              "        pm.collectionVariables.set(\"attempt\", attempt + 1);",
+              "        pm.execution.setNextRequest(pm.info.requestName);",
+              "        setTimeout(() => {}, 750);",
+              "    } else {",
+              "        pm.collectionVariables.unset(\"attempt\");",
+              "        pm.test(\"Expected downstream state within 40 retries\", () => pm.expect(ready).to.equal(true));",
+              "        if (!ready) pm.execution.setNextRequest(null);",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Decline payment",
+      "request": {
+        "method": "POST",
+        "url": "{{payment}}/payments/{{bookingId}}?success=false",
+        "header": [],
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    pm.test(\"Payment updated\", () => pm.expect(pm.response.json().status === \"FAILED\").to.equal(true));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a second decision",
+      "request": {
+        "method": "POST",
+        "url": "{{payment}}/payments/{{bookingId}}?success=true",
+        "header": [],
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "if (pm.response.code !== 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    ",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wait for booking 1",
+      "request": {
+        "method": "GET",
+        "url": "{{booking}}/bookings/{{bookingId}}",
+        "header": [],
+        "description": "The Collection Runner polls while Kafka consumers process events. When sending manually, repeat until the expected data appears."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    const ready = data.status === \"CANCELLED\";",
+              "    const attempt = Number(pm.collectionVariables.get(\"attempt\") || 0);",
+              "    if (!ready && attempt < 40) {",
+              "        pm.collectionVariables.set(\"attempt\", attempt + 1);",
+              "        pm.execution.setNextRequest(pm.info.requestName);",
+              "        setTimeout(() => {}, 750);",
+              "    } else {",
+              "        pm.collectionVariables.unset(\"attempt\");",
+              "        pm.test(\"Expected downstream state within 40 retries\", () => pm.expect(ready).to.equal(true));",
+              "        if (!ready) pm.execution.setNextRequest(null);",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wait for notification 1",
+      "request": {
+        "method": "GET",
+        "url": "{{notification}}/notifications/{{bookingId}}",
+        "header": [],
+        "description": "The Collection Runner polls while Kafka consumers process events. When sending manually, repeat until the expected data appears."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    const data = pm.response.json();",
+              "    const ready = data.length === 1 && data[0].booking_id === pm.collectionVariables.get(\"bookingId\") && data[0].message === \"BookingCancelled\";",
+              "    const attempt = Number(pm.collectionVariables.get(\"attempt\") || 0);",
+              "    if (!ready && attempt < 40) {",
+              "        pm.collectionVariables.set(\"attempt\", attempt + 1);",
+              "        pm.execution.setNextRequest(pm.info.requestName);",
+              "        setTimeout(() => {}, 750);",
+              "    } else {",
+              "        pm.collectionVariables.unset(\"attempt\");",
+              "        pm.test(\"Expected downstream state within 40 retries\", () => pm.expect(ready).to.equal(true));",
+              "        if (!ready) pm.execution.setNextRequest(null);",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Verify inventory for seat 1",
+      "request": {
+        "method": "GET",
+        "url": "{{booking}}/events/{{concertId}}/seats",
+        "header": [],
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    pm.test(\"Availability after decision\", () => pm.expect(pm.response.json().find(s => s.seat === 1).available === true).to.equal(true));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer history",
+      "request": {
+        "method": "GET",
+        "url": "{{booking}}/customers/Postman/bookings",
+        "header": [],
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code !== 200) {",
+              "    pm.execution.setNextRequest(null);",
+              "} else {",
+              "    pm.test(\"Contains this booking\", () => pm.expect(pm.response.json().some(b => b.id === pm.collectionVariables.get(\"bookingId\"))).to.equal(true));",
+              "}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "01 Primary",
+      "Group": "TicketFlow",
+      "Host": "primary",
+      "Port": 5432,
+      "MaintenanceDB": "ticketflow",
+      "Username": "postgres",
+      "SSLMode": "prefer"
+    },
+    "2": {
+      "Name": "02 Replica (read only)",
+      "Group": "TicketFlow",
+      "Host": "replica",
+      "Port": 5432,
+      "MaintenanceDB": "ticketflow",
+      "Username": "postgres",
+      "SSLMode": "prefer"
+    }
+  }
+}
